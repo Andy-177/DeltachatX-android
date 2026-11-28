@@ -16,8 +16,8 @@ import org.thoughtcrime.securesms.deltax.bridge.CoreRpcBridge;
  *
  * <p>Plugins no longer receive Java objects ( {@code context}, {@code deltax} ), class loading
  * ({@code luajava.bindClass}) or any reflection bridge. Their single way to interact with the app
- * and the DeltaChat core is {@code rpc(method[, params])}, which issues a JSON-RPC request using the
- * same client as the app and blocks until the response arrives.
+ * and the DeltaChat core is {@code rpc(method[, params])}, which issues a JSON-RPC request using
+ * the same client as the app and blocks until the response arrives.
  */
 public class LuaEngine {
 

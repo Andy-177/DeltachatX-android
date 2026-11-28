@@ -83,9 +83,7 @@ public class CoreRpcBridge {
     }
     JsonNode result;
     try {
-      result =
-          rpc.transport.callForResult(
-              new TypeReference<JsonNode>() {}, method, params);
+      result = rpc.transport.callForResult(new TypeReference<JsonNode>() {}, method, params);
     } catch (RpcException e) {
       throw new LuaError("RPC " + method + " failed: " + e.getMessage());
     }
