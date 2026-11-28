@@ -24,10 +24,12 @@
 -keep class org.luaj.vm2.** { *; }
 -dontwarn org.luaj.**
 
-# Jackson needs the generic signature of this TypeReference subclass to resolve JsonNode.
-# Without this rule R8 strips it and every DeltaX rpc() call fails with
-# "TypeReference constructed without actual type information".
--keep class org.thoughtcrime.securesms.deltax.bridge.CoreRpcBridge$JsonNodeResultType { *; }
+# DeltaX classes are reached from Lua by reflective method-name lookup:
+# CoerceJavaToLua.coerce(page) makes page:title(...) call Class.getMethod("title") at runtime.
+# R8 would otherwise rename or strip Java-only-unreferenced methods such as DeltaXPage.title(),
+# causing "attempt to call nil" in plugin pages. Keeping the whole package also preserves
+# CoreRpcBridge$JsonNodeResultType, whose generic signature Jackson needs for rpc() results.
+-keep class org.thoughtcrime.securesms.deltax.** { *; }
 
 
 # WorkManager-related rules

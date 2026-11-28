@@ -537,5 +537,7 @@ end
   （`EditText`/`Switch`/`SeekBar`/`Spinner`/`Button`），并把用户改动写回 `page` 的内存配置；
   按钮点击在主线程调用插件 Lua 回调。
 - 依赖 `PluginLoader.getConfigManager()` 读写配置，配置落盘路径同第 2.7 节。
+- R8 保留 `org.thoughtcrime.securesms.deltax.**` 的类与方法名：LuaJ 通过 `CoerceJavaToLua`
+  按方法名反射调用 `DeltaXPage`，方法名被混淆会导致 `attempt to call nil`。
 - 线程安全：页面内所有 Lua 执行均发生在主线程；`onOpen`、按钮与保存回调中的异常会被隔离并记录，
   页面显示错误提示而不是让 `DeltaXPluginActivity` 崩溃。
