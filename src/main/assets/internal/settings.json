@@ -1,7 +1,7 @@
 {
     "beta_features":{
         "plugin":{
-            "import_plugin":false
+            "import_plugin":true
         }
     }
 }
