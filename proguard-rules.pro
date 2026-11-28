@@ -24,6 +24,11 @@
 -keep class org.luaj.vm2.** { *; }
 -dontwarn org.luaj.**
 
+# Jackson needs the generic signature of this TypeReference subclass to resolve JsonNode.
+# Without this rule R8 strips it and every DeltaX rpc() call fails with
+# "TypeReference constructed without actual type information".
+-keep class org.thoughtcrime.securesms.deltax.bridge.CoreRpcBridge$JsonNodeResultType { *; }
+
 
 # WorkManager-related rules
 -keep class * extends androidx.room.RoomDatabase { *; }

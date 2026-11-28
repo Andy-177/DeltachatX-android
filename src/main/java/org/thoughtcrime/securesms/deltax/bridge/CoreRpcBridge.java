@@ -30,6 +30,15 @@ import org.thoughtcrime.securesms.deltax.LuaTableUtil;
  */
 public class CoreRpcBridge {
 
+  /**
+   * A named (rather than anonymous) TypeReference is required here: R8 strips the generic signature
+   * of anonymous classes that are not explicitly kept, and Jackson then throws "TypeReference
+   * constructed without actual type information". See proguard-rules.pro.
+   */
+  private static final class JsonNodeResultType extends TypeReference<JsonNode> {}
+
+  private static final TypeReference<JsonNode> JSON_NODE_TYPE = new JsonNodeResultType();
+
   private final Context context;
 
   public CoreRpcBridge(Context context) {
@@ -83,9 +92,13 @@ public class CoreRpcBridge {
     }
     JsonNode result;
     try {
-      result = rpc.transport.callForResult(new TypeReference<JsonNode>() {}, method, params);
+      result = rpc.transport.callForResult(JSON_NODE_TYPE, method, params);
     } catch (RpcException e) {
       throw new LuaError("RPC " + method + " failed: " + e.getMessage());
+    } catch (RuntimeException e) {
+      // Nothing from the bridge may escape as a raw Java exception: a Lua pcall must be able to
+      // catch every RPC failure, including Jackson/R8 type-resolution problems.
+      throw new LuaError("RPC " + method + " internal error: " + e.getMessage());
     }
     return LuaTableUtil.jsonToLua(result);
   }

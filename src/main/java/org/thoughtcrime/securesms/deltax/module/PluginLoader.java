@@ -685,7 +685,7 @@ public class PluginLoader {
     if (func == null) return;
     try {
       func.call();
-    } catch (LuaError e) {
+    } catch (RuntimeException e) {
       Log.w(TAG, "Plugin " + plugin.getPackageName() + " onEnable error: " + e.getMessage());
     }
   }
@@ -695,7 +695,7 @@ public class PluginLoader {
     if (func == null) return;
     try {
       func.call();
-    } catch (LuaError e) {
+    } catch (RuntimeException e) {
       Log.w(TAG, "Plugin " + plugin.getPackageName() + " onDisable error: " + e.getMessage());
     }
   }

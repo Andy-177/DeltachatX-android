@@ -4,6 +4,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.View;
@@ -18,7 +19,6 @@ import androidx.appcompat.widget.SwitchCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
-import org.luaj.vm2.LuaError;
 import org.luaj.vm2.LuaValue;
 import org.luaj.vm2.lib.jse.CoerceJavaToLua;
 import org.thoughtcrime.securesms.BaseActionBarActivity;
@@ -27,6 +27,8 @@ import org.thoughtcrime.securesms.deltax.module.PluginInfo;
 import org.thoughtcrime.securesms.deltax.ui.DeltaXPage;
 
 public class DeltaXPluginActivity extends BaseActionBarActivity {
+
+  private static final String TAG = "DeltaX";
 
   public static final String EXTRA_PACKAGE = "deltax_plugin_package";
 
@@ -58,12 +60,20 @@ public class DeltaXPluginActivity extends BaseActionBarActivity {
     } else {
       LuaValue onOpen = plugin.globals.get("onOpen");
       if (onOpen.isfunction()) {
-        page = new DeltaXPage(this, plugin, deltaX, plugin.globals, this);
-        onOpen.call(CoerceJavaToLua.coerce(page));
-        for (DeltaXPage.Widget w : page.getWidgets()) {
-          buildWidget(w);
+        try {
+          page = new DeltaXPage(this, plugin, deltaX, plugin.globals, this);
+          onOpen.call(CoerceJavaToLua.coerce(page));
+          for (DeltaXPage.Widget w : page.getWidgets()) {
+            buildWidget(w);
+          }
+          addSaveButton();
+        } catch (RuntimeException e) {
+          // A broken plugin must not take down the whole app (e.g. a legacy plugin still calling
+          // a removed API such as context/deltax/luajava from onOpen).
+          Log.e(TAG, "Plugin page failed: " + plugin.getPackageName(), e);
+          container.removeAllViews();
+          addText("Plugin page error: " + describeError(e));
         }
-        addSaveButton();
       } else {
         addText(getString(R.string.deltax_no_page));
       }
@@ -248,8 +258,8 @@ public class DeltaXPluginActivity extends BaseActionBarActivity {
                 v -> {
                   try {
                     w.fn.call();
-                  } catch (LuaError e) {
-                    if (page != null) page.toast("Lua error: " + e.getMessage());
+                  } catch (RuntimeException e) {
+                    showCallbackError("button", e);
                   }
                 });
           }
@@ -267,8 +277,27 @@ public class DeltaXPluginActivity extends BaseActionBarActivity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     bp.setMargins(0, 16, 0, 0);
     save.setLayoutParams(bp);
-    save.setOnClickListener(v -> page.save());
+    save.setOnClickListener(
+        v -> {
+          try {
+            page.save();
+          } catch (RuntimeException e) {
+            showCallbackError("save", e);
+          }
+        });
     container.addView(save);
+  }
+
+  private void showCallbackError(String action, RuntimeException e) {
+    Log.e(TAG, "Plugin " + action + " failed", e);
+    if (page != null) {
+      page.toast("Plugin error: " + describeError(e));
+    }
+  }
+
+  private static String describeError(RuntimeException e) {
+    String message = e.getMessage();
+    return message == null || message.isEmpty() ? e.toString() : message;
   }
 
   // ---------------------------------------------------------------- value read

@@ -372,7 +372,8 @@ rpc(method[, params])
   → `"params":[accountId,"addr"]`。只支持位置参数；对象形表会抛 Lua 错误。省略或传空表时发送
   空数组 `"params":[]`。
 - 返回值：核心 JSON 结果经 `LuaTableUtil.jsonToLua` 转成 Lua 值；JSON `null` → `nil`。
-- 出错（方法不存在、参数错误、核心返回 error、RPC 不可用）会抛出 Lua 错误，可用 `pcall` 捕获：
+- 出错（方法不存在、参数错误、核心返回 error、RPC 不可用、JSON 反序列化失败）统一抛出
+  Lua 错误，可用 `pcall` 捕获；Java 异常不会穿透到插件脚本或 UI 线程：
 
 ```lua
 local ok, info = pcall(rpc, "get_system_info")
@@ -462,7 +463,8 @@ end
 7. **RPC 是同步阻塞的**：`rpc()` 与 APP 共用同一个 JSON-RPC 客户端，调用线程会等待响应；
    不要在 UI 线程执行耗时请求。插件已无异步桥，Lua 代码默认在引擎调用它的线程上执行。
 8. **包名唯一性**：安装目标目录为 `plugins/<name>`，同名已存在则 `install()` 返回 `false`。
-9. **Lua 错误隔离**：单个插件 `onEnable`/`onDisable`/加载异常仅记录日志并标记该插件未加载，不影响其它插件。
+9. **Lua 错误隔离**：单个插件 `onEnable`/`onDisable`/加载异常仅记录日志并标记该插件未加载，不影响其它插件；页面 `onOpen`、按钮、保存回调出错时只显示错误提示，不会导致 APP 崩溃。
+10. **旧插件必须迁移**：继续调用已移除的 `context`/`deltax`/`luajava` 等全局函数会得到 `attempt to call nil`；这是预期行为，请改用 `rpc()` 向核心请求能力。
 
 ---
 
@@ -535,5 +537,5 @@ end
   （`EditText`/`Switch`/`SeekBar`/`Spinner`/`Button`），并把用户改动写回 `page` 的内存配置；
   按钮点击在主线程调用插件 Lua 回调。
 - 依赖 `PluginLoader.getConfigManager()` 读写配置，配置落盘路径同第 2.7 节。
-- 线程安全：页面内所有 Lua 执行均发生在主线程；若插件同时使用 `async` 桥，需注意不要与页面
-  回调并发访问同一 Lua 状态。
+- 线程安全：页面内所有 Lua 执行均发生在主线程；`onOpen`、按钮与保存回调中的异常会被隔离并记录，
+  页面显示错误提示而不是让 `DeltaXPluginActivity` 崩溃。
