@@ -6,7 +6,8 @@
 >
 > 引擎名称：`DeltaX`，版本：`1.0`（见 `DeltaX.ENGINE_NAME` / `DeltaX.ENGINE_VERSION`）。
 > 本系统由 `deltachatx-android` 的 MinecraftX 引擎移植而来，去除了游戏服务器相关部分
-> （事件、广播、标题等），保留纯 Java↔Lua 互操作能力。
+> （事件、广播、标题等）。插件与 APP/核心的唯一交互方式是向核心发起 JSON-RPC 请求并等待返回；
+> 不再提供反射或任何直接操作 APP 内部对象的能力。
 
 ---
 
@@ -29,12 +30,7 @@
 6. [Lua 全局 API（插件侧）](#6-lua-全局-api插件侧)
    - [引擎内置全局变量](#61-引擎内置全局变量)
    - [模块辅助函数](#62-模块辅助函数)
-   - [LuaProxyBridge](#63-luaproxybridge)
-   - [LambdaBridge](#64-lambdabridge)
-   - [AnnotationBridge](#65-annotationbridge)
-   - [AsyncBridge（并发与异步）](#66-asyncbridge并发与异步)
-   - [ReflectionBridge（反射）](#67-reflectionbridge反射)
-   - [CollectionBridge（集合/流/转换）](#68-collectionbridge集合流转换)
+   - [Core RPC（核心交互）](#63-core-rpc核心交互)
 7. [插件示例](#7-插件示例)
 8. [与 deltachat 主程序的集成](#8-与-deltachat-主程序的集成)
 9. [注意事项与限制](#9-注意事项与限制)
@@ -123,7 +119,7 @@ DeltaX (单例引擎)
 
 | 方法 | 说明 |
 |------|------|
-| `createGlobals()` | 返回 `JsePlatform.standardGlobals()`，并注册：<br>• `luajava.bindClass(className)` —— 按名加载类（使用应用 `ClassLoader`）<br>• `context` —— 应用 `Context`（Java 对象）<br>• `deltax` —— `DeltaX` 单例（Java 对象）<br>• `log(level, message)` —— 日志桥<br>• `JavaBridge.registerAll(...)` 注册的全部 Lua 全局函数（见第 6 节） |
+| `createGlobals()` | 返回 `JsePlatform.standardGlobals()`，移除 `luajava`（禁止加载任意 Java 类），只注册：<br>• `log(level, message)` —— 日志桥<br>• `rpc(method[, params])` —— 向 DeltaChat 核心发起 JSON-RPC 请求并同步等待返回（见第 6 节）<br>插件运行期由 `PluginLoader` 追加 `export`/`import`/配置辅助函数。 |
 | `runScript(File, Globals)` | 以 `loadfile` 执行脚本，设置 `SCRIPT_NAME` 后 `chunk.call()` |
 
 `log(level, message)`：级别不区分大小写，`ERROR/SEVERE`→`Log.e`、 `WARN/WARNING`→`Log.w`、 `DEBUG`→`Log.d`、 `VERBOSE`→`Log.v`、其它→`Log.i`，均带 `TAG = "DeltaX"`。
@@ -230,17 +226,14 @@ DeltaX (单例引擎)
 
 ### 2.9 Bridge 类
 
-`bridge` 包下的一组全局函数注册器，由 `JavaBridge.registerAll(globals)` 统一安装：
+`bridge` 包现在只有一个注册器：
 
 | 类 | 职责 |
 |----|------|
-| `JavaBridge` | 聚合注册下列全部 Bridge |
-| `LuaProxyBridge` | 用 Lua 表实现 Java 接口（`createProxy` 等） |
-| `LambdaBridge` | 用 Lua 函数实现函数式接口（SAM） |
-| `AnnotationBridge` | 读取 Java 注解 |
-| `AsyncBridge` | `CompletableFuture`、线程池、原子类、锁 |
-| `ReflectionBridge` | 字段/方法/构造器/枚举/数组/类的反射 |
-| `CollectionBridge` | List/Map/Set/Optional/Stream 与 Lua 表的互转 |
+| `CoreRpcBridge` | 注册全局 `rpc(method[, params])`；使用 App 自己的 `Rpc` 客户端向核心发送 JSON-RPC 请求，阻塞等待对应 id 的响应，再把 JSON 转回 Lua 值 |
+
+原来的 `JavaBridge`、`LuaProxyBridge`、`LambdaBridge`、`AnnotationBridge`、`AsyncBridge`、
+`ReflectionBridge`、`CollectionBridge` 已删除：插件不再获得 Java 对象、类加载能力或反射能力。
 
 ---
 
@@ -254,7 +247,7 @@ DeltaX (单例引擎)
    - 注册模块辅助函数（`export`/`import`/`loadPluginConfig`/`savePluginConfig`）
    - `loadfile(scripts/<main>)` 并执行；捕获全局 `onEnable` / `onDisable` 函数
    - 调用 `onEnable()`
-3. **运行**：插件通过桥接函数访问 Java/Android API，可 `export` 函数供其它插件 `import`。
+3. **运行**：插件只能通过 `rpc()` 请求核心，可 `export` 函数供其它插件 `import`。
 4. **停用/启用**：`setPluginEnabled()` 改写 `disabled.txt` 后重新加载。
 5. **卸载**：`uninstallPlugin()` 删除目录并重新加载。
 6. **关闭**：`shutdown()` → 各插件 `onDisable()`。
@@ -325,23 +318,22 @@ package.zip
 
 ## 6. Lua 全局 API（插件侧）
 
-> 所有 Java 对象在 Lua 中以 *userdata* 形式存在；`nil` 对应 Java `null`。
-> 参数/返回值自动在 Lua 与 Java 间 coerce（`CoerceJavaToLua` / `CoerceLuaToJava`）。
+> 插件脚本中不再出现任何 Java userdata、Java 类或反射函数。与 APP/核心交互的唯一入口是
+> `rpc()`；引擎自身的配置、页面、插件间导出导入 API 保持不变。JSON 与 Lua table 之间由
+> `LuaTableUtil` 转换：`nil`/JSON `null` ↔ `nil`，JSON 对象 ↔ 带字符串键的表，JSON 数组 ↔
+> 连续整数键（1-based）的表。
 
 ### 6.1 引擎内置全局变量
 
 | 全局 | 类型 | 说明 |
 |------|------|------|
-| `context` | Java `Context` | 应用上下文，可借此访问 deltachat 内部（需反射，见 9） |
-| `deltax` | Java `DeltaX` | 引擎单例，可调用 2.1 所列方法 |
-| `luajava` | table | 标准 luaj 库；已扩展 `bindClass(className)` |
+| `rpc(method[, params])` | function | 向 DeltaChat 核心发起 JSON-RPC 请求并等待返回，见 6.3 |
 | `log(level, msg)` | function | 日志（见 2.2） |
 | `SCRIPT_NAME` | string | 当前脚本文件名（不含扩展名） |
+| `luajava` | `nil` | 已移除，不能再加载任意 Java 类 |
 
 示例：
 ```lua
-local ctx = context
-local pkg = deltax:getPackageName and "n/a" or nil
 log("INFO", "hello from " .. SCRIPT_NAME)
 ```
 
@@ -367,153 +359,35 @@ local a = import("Andy@A:1.0")
 log("INFO", a.greet("world"))
 ```
 
-### 6.3 LuaProxyBridge
+### 6.3 Core RPC（核心交互）
 
-| 函数 | 说明 |
-|------|------|
-| `createProxy(className, methodsTable)` | 为接口（或其实现的接口）生成代理；`methodsTable` 的 key 为方法名、value 为 Lua 函数 |
-| `createProxyFor(tableOfInterfaces, methodsTable)` | 同上，但接口列表由 table 显式给出 |
-| `isProxy(obj)` | 是否为 Lua 代理 |
-| `getProxyHandler(obj)` | 取回代理背后的 Lua 方法表（`nil` 若非代理） |
+这是插件与 APP/核心交互的**唯一**入口，由 `CoreRpcBridge` 注册：
 
 ```lua
-local runnable = createProxy("java.lang.Runnable", {
-  run = function() log("INFO", "running") end
-})
+rpc(method[, params])
 ```
 
-### 6.4 LambdaBridge
-
-| 函数 | 说明 |
-|------|------|
-| `createSAM(className, func)` | 为单抽象方法接口生成代理 |
-| `wrapLambda(func, interfaceClass)` | 同 `createSAM`，参数为 (函数, 接口类全名) |
-| `isFunctionalInterface(className)` | 是否为函数式接口 |
-| `createRunnable(func)` | `java.lang.Runnable` |
-| `createSupplier(func)` | `java.util.function.Supplier` |
-| `createConsumer(func)` | `java.util.function.Consumer` |
-| `createFunction(func)` | `java.util.function.Function` |
-| `createPredicate(func)` | `java.util.function.Predicate` |
+- `method`：JSON-RPC 方法名，字符串，例如 `"get_system_info"`。
+- `params`：可选的**数组形** Lua 表（连续整数键，1-based）：`rpc("get_config", {accountId, "addr"})`
+  → `"params":[accountId,"addr"]`。只支持位置参数；对象形表会抛 Lua 错误。省略或传空表时发送
+  空数组 `"params":[]`。
+- 返回值：核心 JSON 结果经 `LuaTableUtil.jsonToLua` 转成 Lua 值；JSON `null` → `nil`。
+- 出错（方法不存在、参数错误、核心返回 error、RPC 不可用）会抛出 Lua 错误，可用 `pcall` 捕获：
 
 ```lua
-local r = createRunnable(function() log("INFO", "tick") end)
+local ok, info = pcall(rpc, "get_system_info")
+if ok then
+  log("INFO", "core version=" .. tostring(info.version or ""))
+else
+  log("ERROR", "rpc failed: " .. tostring(info))
+end
 ```
 
-### 6.5 AnnotationBridge
+实现上复用 APP 自身的 `DcHelper.getRpc(context)` / `BaseRpcTransport`：请求按 id 注册
+`SettableFuture`，`jsonrpcThread` 收到响应后按 id 唤醒调用线程，因此 `rpc()` 是**同步阻塞**的。
+不要在 UI 线程上调用耗时方法，以免卡住界面。
 
-| 函数 | 说明 |
-|------|------|
-| `getAnnotations(obj)` | 取对象/类/方法/字段的全部注解 → table |
-| `getAnnotation(obj, annClass)` | 取指定类型注解（无则 `nil`） |
-| `hasAnnotation(obj, annClass)` | 是否存在该注解 |
-| `getAnnotationsByType(obj, annClass)` | 重复注解 → table |
-| `getDeclaredAnnotations(obj)` | 仅直接声明注解 |
-| `getMethodAnnotations(methodObj)` | 方法的注解 |
-| `getFieldAnnotations(fieldObj)` | 字段的注解 |
-| `getParameterAnnotations(methodObj, idx)` | 方法第 `idx` 个参数的注解 |
-
-注解以 table 表示，含字段 `annotationType`（类名）及注解各属性。
-
-### 6.6 AsyncBridge（并发与异步）
-
-底层线程池为 daemon 线程（`DeltaX-Async-*`）。
-
-**CompletableFuture 链：**
-| 函数 | 说明 |
-|------|------|
-| `async(func)` | 提交执行，返回 `CompletableFuture` |
-| `asyncWithDelay(delayMs, func)` | 延迟执行 |
-| `thenApply(future, func)` | 映射结果 |
-| `thenAccept(future, func)` | 消费结果（无返回） |
-| `thenRun(future, func)` | 完成后运行 |
-| `exceptionHandler(future, func)` | 异常处理 |
-| `allOf(...)` / `anyOf(...)` | 组合多个 future |
-| `await(future[, timeoutMs])` | **阻塞**等待结果（可超时） |
-| `isDone(future)` / `isCancelled(future)` / `cancelFuture(future)` | 状态查询/取消 |
-
-**线程池：**
-| 函数 | 说明 |
-|------|------|
-| `newExecutor(name)` | 缓存线程池 |
-| `newFixedPool(name, threads)` | 固定大小线程池 |
-| `submitToExecutor(exec, func)` | 提交到指定池，返回 future |
-
-**同步原语：**
-| 函数 | 说明 |
-|------|------|
-| `sleep(millis)` | `Thread.sleep` |
-| `newAtomicInt(n)` / `newAtomicLong(n)` / `newAtomicBool(b)` | 原子变量 |
-| `newCountDownLatch(n)` / `newCyclicBarrier(n)` | 闭锁/栅栏 |
-| `semaphore(permits)` | 信号量 |
-| `lock()` | `ReentrantLock` |
-
-```lua
-local f = async(function() return 42 end)
-local r = await(thenApply(f, function(x) return x + 1 end))
-log("INFO", tostring(r))   -- 43
-```
-
-### 6.7 ReflectionBridge（反射）
-
-**字段：**
-| 函数 | 说明 |
-|------|------|
-| `getField(obj, name)` / `setField(obj, name, value)` | 实例字段（含父类，setAccessible） |
-| `getStaticField(class, name)` / `setStaticField(class, name, value)` | 静态字段 |
-| `getDeclaredFields(class)` / `getFields(class)` | 字段信息表 |
-
-**方法：**
-| 函数 | 说明 |
-|------|------|
-| `getMethods(class)` / `getDeclaredMethods(class)` | 方法对象表 |
-| `invokeMethod(obj, name, ...)` | 实例方法调用（按参数个数匹配） |
-| `invokeStatic(class, name, ...)` | 静态方法调用 |
-| `methodInfo(methodObj)` | 方法元信息（name/returnType/modifiers/parameterTypes…） |
-
-**构造器/枚举/数组/类：**
-| 函数 | 说明 |
-|------|------|
-| `getConstructors(class)` / `getDeclaredConstructors(class)` | 构造器表 |
-| `newInstance(class, ...)` | 构造实例 |
-| `enumValues(class)` / `enumValueOf(class, name)` / `enumName(e)` / `enumOrdinal(e)` | 枚举操作 |
-| `arrayLength(arr)` / `arrayGet(arr, i)` / `arraySet(arr, i, v)` / `newArray(className, len)` / `newPrimitiveArray(type, len)` / `arrayToList(arr)` | 数组操作（索引 **1-based**） |
-| `classOf(obj)` / `className(c)` / `classSimpleName(c)` / `superClass(c)` / `interfaces(c)` / `isAssignableFrom(a,b)` / `isInstance(c,obj)` / `cast(c,obj)` | 类信息 |
-| `isPublic/isPrivate/isStatic/isFinal/isAbstract(mods)` | 修饰符判断 |
-
-```lua
-local clazz = luajava.bindClass("java.lang.Math")
-local pi = invokeStatic(clazz, "abs", -3)   -- 3
-```
-
-### 6.8 CollectionBridge（集合/流/转换）
-
-**List：**
-`newArrayList(...)`、`newLinkedList()`、`listSize`、`listGet`(1-based)、`listSet`、`listAdd`、`listRemove`、`listRemoveAt`、`listClear`、`listContains`、`listIsEmpty`、`listSort([comparator])`、`listToTable`。
-
-**Map：**
-`newHashMap()`、`newLinkedHashMap()`、`newTreeMap()`、`mapPut`、`mapGet`、`mapRemove`、`mapContainsKey`、`mapContainsValue`、`mapKeys`、`mapValues`、`mapSize`、`mapIsEmpty`、`mapClear`、`mapToTable`。
-
-**Set：**
-`newHashSet(...)`、`setAdd`、`setRemove`、`setContains`、`setSize`、`setToTable`、`setClear`。
-
-**Optional / Stream：**
-`optionalOf`、`optionalEmpty`、`optionalIsPresent`、`optionalGet`、`optionalOrElse`；
-`streamToList/ToSet/Map/Filter/ForEach/Count/Collect/Distinct/Sorted/Limit/Skip/FindFirst/AnyMatch/AllMatch/NoneMatch`，以及 `collectorsToList/ToSet/Joining/ToMap/GroupingBy`。
-
-**Lua ↔ Java 转换：**
-| 函数 | 说明 |
-|------|------|
-| `asList(table)` / `asMap(table)` / `asSet(table)` | Lua table → Java 集合 |
-| `toTable(javaCollection)` | Java 集合/数组/Map → Lua table |
-| `toArray(table, componentType)` | Lua 数组表 → Java 数组 |
-| `iteratorToTable(iter)` / `enumerationToTable(enum)` | 迭代器/枚举 → Lua table |
-
-```lua
-local list = newArrayList(1, 2, 3)
-listAdd(list, 4)
-log("INFO", tostring(listSize(list)))   -- 4
-local t = listToTable(list)
-```
+> 核心 API（`#[rpc(all_positional)]`）的方法都按位置参数调用；请按核心方法签名顺序传参。
 
 ---
 
@@ -541,7 +415,9 @@ myplugin/
 `scripts/main.lua`：
 ```lua
 function onEnable()
-  log("INFO", "myplugin enabled, context=" .. tostring(context ~= nil))
+  log("INFO", "myplugin enabled")
+  local ok, info = pcall(rpc, "get_system_info")
+  if ok then log("INFO", "core info: " .. tostring(info.version or "")) end
   local cfg = loadPluginConfig()
   if cfg.greeting == nil then
     cfg.greeting = "hello"
@@ -576,15 +452,15 @@ end
 
 ## 9. 注意事项与限制
 
-1. **Java 互操作是“全开”的**：插件可通过 `luajava.bindClass` + 反射桥接访问**任意**
-   deltachat 类（如 `org.thoughtcrime.securesms.*`）。这属于**未受支持**的能力，
-   跨版本极易失效，且存在安全风险——请勿依赖具体内部实现。
+1. **没有 Java 互操作**：`context`、`deltax`、`luajava` 与所有反射桥均已移除。插件只能通过
+   `rpc()` 向核心请求能力；核心方法签名以 JSON-RPC API 为准。
 2. **启用/停用非热切换**：写入 `disabled.txt` 后**重新整体加载**插件。
 3. **依赖解析基于包名**：`author@name:version` 必须精确匹配；`provides` 可别名提供。
 4. **同名多版本是致命错误**：会中止全部插件加载，需手动删除其一。
 5. **`export`/`import` 要求 `expose=true`**，且目标必须先于引用方加载（受加载顺序与依赖图影响）。
 6. **配置为 JSON**：`LuaTableUtil` 按“连续整数键”判定数组形；混合键表会被当作对象（丢弃非字符串键）。
-7. **线程安全**：异步桥在独立 daemon 线程执行 Lua；访问 deltachat UI/Android 主线程 API 时需自行切回主线程（可用 `context` 拿到 `Handler`/`runOnUiThread`）。
+7. **RPC 是同步阻塞的**：`rpc()` 与 APP 共用同一个 JSON-RPC 客户端，调用线程会等待响应；
+   不要在 UI 线程执行耗时请求。插件已无异步桥，Lua 代码默认在引擎调用它的线程上执行。
 8. **包名唯一性**：安装目标目录为 `plugins/<name>`，同名已存在则 `install()` 返回 `false`。
 9. **Lua 错误隔离**：单个插件 `onEnable`/`onDisable`/加载异常仅记录日志并标记该插件未加载，不影响其它插件。
 

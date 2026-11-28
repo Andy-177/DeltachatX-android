@@ -3,59 +3,37 @@ package org.thoughtcrime.securesms.deltax;
 import android.content.Context;
 import android.util.Log;
 import java.io.File;
+import java.util.Locale;
 import org.luaj.vm2.Globals;
-import org.luaj.vm2.LuaError;
 import org.luaj.vm2.LuaValue;
-import org.luaj.vm2.lib.OneArgFunction;
 import org.luaj.vm2.lib.TwoArgFunction;
-import org.luaj.vm2.lib.jse.CoerceJavaToLua;
 import org.luaj.vm2.lib.jse.JsePlatform;
-import org.thoughtcrime.securesms.deltax.bridge.JavaBridge;
+import org.thoughtcrime.securesms.deltax.bridge.CoreRpcBridge;
 
 /**
- * Core of the DeltaX plugin engine. Sets up a fresh Lua environment for each plugin, registers the
- * Java-interop bridges and a small set of DeltaChat-relevant globals.
+ * Core of the DeltaX plugin engine. Sets up a fresh Lua environment for each plugin and registers
+ * only the engine's own helpers.
  *
- * <p>MinecraftX shipped a Bukkit/Adventure driven engine (events, broadcasts, titles, scheduled
- * tasks on the server thread, ...). Those are specific to a game server and are intentionally
- * dropped here; plugins interact with DeltaChat through the exposed Android {@code Context}, the
- * {@code deltax} manager and the Java bridges.
+ * <p>Plugins no longer receive Java objects ( {@code context}, {@code deltax} ), class loading
+ * ({@code luajava.bindClass}) or any reflection bridge. Their single way to interact with the app
+ * and the DeltaChat core is {@code rpc(method[, params])}, which issues a JSON-RPC request using the
+ * same client as the app and blocks until the response arrives.
  */
 public class LuaEngine {
 
   private static final String TAG = "DeltaX";
   private final Context context;
-  private final DeltaX deltaX;
 
   public LuaEngine(Context context, DeltaX deltaX) {
     this.context = context.getApplicationContext();
-    this.deltaX = deltaX;
   }
 
   public Globals createGlobals() {
     Globals globals = JsePlatform.standardGlobals();
-    ClassLoader classLoader = context.getClassLoader();
-    LuaValue luajava = globals.get("luajava");
-    if (luajava.istable()) {
-      ((org.luaj.vm2.LuaTable) luajava)
-          .set(
-              "bindClass",
-              new OneArgFunction() {
-                @Override
-                public LuaValue call(LuaValue className) {
-                  try {
-                    Class<?> clazz = Class.forName(className.tojstring(), true, classLoader);
-                    return CoerceJavaToLua.coerce(clazz);
-                  } catch (Exception e) {
-                    throw new LuaError(e);
-                  }
-                }
-              });
-    }
-    globals.set("context", CoerceJavaToLua.coerce(context));
-    globals.set("deltax", CoerceJavaToLua.coerce(deltaX));
+    // Do not hand arbitrary Java classes/objects to plugin scripts.
+    globals.set("luajava", LuaValue.NIL);
     registerLogHelper(globals);
-    new JavaBridge().registerAll(globals);
+    new CoreRpcBridge(context).register(globals);
     return globals;
   }
 
@@ -74,7 +52,7 @@ public class LuaEngine {
         new TwoArgFunction() {
           @Override
           public LuaValue call(LuaValue level, LuaValue message) {
-            String lvl = level.tojstring().toUpperCase(java.util.Locale.ROOT);
+            String lvl = level.tojstring().toUpperCase(Locale.ROOT);
             String msg = message.tojstring();
             switch (lvl) {
               case "ERROR":
