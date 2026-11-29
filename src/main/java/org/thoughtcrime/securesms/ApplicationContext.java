@@ -38,6 +38,7 @@ import org.thoughtcrime.securesms.connect.KeepAliveService;
 import org.thoughtcrime.securesms.connect.NetworkStateReceiver;
 import org.thoughtcrime.securesms.crypto.DatabaseSecret;
 import org.thoughtcrime.securesms.crypto.DatabaseSecretProvider;
+import org.thoughtcrime.securesms.deltax.DeltaX;
 import org.thoughtcrime.securesms.jobmanager.JobManager;
 import org.thoughtcrime.securesms.notifications.FcmReceiveService;
 import org.thoughtcrime.securesms.notifications.InChatSounds;
@@ -255,6 +256,17 @@ public class ApplicationContext extends MultiDexApplication {
               initLock.notifyAll();
               throw new RuntimeException("Failed to initialize DcAccounts", e);
             }
+          }
+
+          // Initialise DeltaX as soon as the core is ready instead of waiting for the plugin
+          // settings page to be opened. This still runs on a background thread.
+          try {
+            DcContext selected = dcAccounts.getSelectedAccount();
+            if (selected != null) {
+              DeltaX.ensureInitialised(this, selected.getAccountId());
+            }
+          } catch (Throwable e) {
+            Log.e(TAG, "Failed to initialize DeltaX", e);
           }
         });
 

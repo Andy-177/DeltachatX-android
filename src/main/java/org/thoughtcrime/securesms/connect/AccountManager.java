@@ -15,6 +15,8 @@ import org.thoughtcrime.securesms.ApplicationContext;
 import org.thoughtcrime.securesms.ConversationListActivity;
 import org.thoughtcrime.securesms.WelcomeActivity;
 import org.thoughtcrime.securesms.accounts.AccountSelectionListFragment;
+import org.thoughtcrime.securesms.deltax.DeltaX;
+import org.thoughtcrime.securesms.util.Util;
 
 public class AccountManager {
 
@@ -24,9 +26,21 @@ public class AccountManager {
 
   private void resetDcContext(Context context) {
     ApplicationContext appContext = (ApplicationContext) context.getApplicationContext();
-    appContext.setDcContext(ApplicationContext.getDcAccounts().getSelectedAccount());
+    DcContext selected = ApplicationContext.getDcAccounts().getSelectedAccount();
+    appContext.setDcContext(selected);
     DcHelper.setStockTranslations(context);
     DirectShareUtil.resetAllShortcuts(appContext);
+    if (selected != null) {
+      final int accountId = selected.getAccountId();
+      Util.runOnBackground(
+          () -> {
+            try {
+              DeltaX.ensureInitialised(appContext, accountId);
+            } catch (Throwable e) {
+              Log.e(TAG, "Failed to initialize DeltaX for account " + accountId, e);
+            }
+          });
+    }
   }
 
   // public api

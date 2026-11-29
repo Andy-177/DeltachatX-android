@@ -37,7 +37,7 @@ public class DeltaX {
   private final PluginPackager pluginPackager;
 
   private List<PluginInfo> loadedPlugins = new ArrayList<>();
-  private boolean initialised = false;
+  private volatile boolean initialised = false;
   private final Map<String, String> builtinAssetDirs = new HashMap<>();
 
   private static final Map<Integer, DeltaX> instances = new HashMap<>();
@@ -53,6 +53,20 @@ public class DeltaX {
       instances.put(accountId, inst);
     }
     return inst;
+  }
+
+  /** Initialises the plugin engine for the currently selected account, if not already done. */
+  public static synchronized DeltaX ensureInitialised(Context context) {
+    DeltaX instance = getInstance(context);
+    instance.init();
+    return instance;
+  }
+
+  /** Initialises the plugin engine for a specific account, if not already done. */
+  public static synchronized DeltaX ensureInitialised(Context context, int accountId) {
+    DeltaX instance = getInstance(context, accountId);
+    instance.init();
+    return instance;
   }
 
   private static int getSelectedAccountId(Context context) {
@@ -96,7 +110,7 @@ public class DeltaX {
     return initialised;
   }
 
-  public void init() {
+  public synchronized void init() {
     if (initialised) return;
     extensionDir.mkdirs();
     pluginsDir.mkdirs();
@@ -107,11 +121,11 @@ public class DeltaX {
         "DeltaX initialised with " + loadedPlugins.size() + " plugin(s) for account " + accountId);
   }
 
-  public void shutdown() {
+  public synchronized void shutdown() {
     evaluator.shutdown();
   }
 
-  public void reloadPlugins() {
+  public synchronized void reloadPlugins() {
     evaluator.shutdown();
     loadedPlugins = evaluator.loadPlugins();
   }

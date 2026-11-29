@@ -442,6 +442,9 @@ end
     `Intent.ACTION_GET_CONTENT`（`application/zip`）选择本地包 → `installPluginFromZip()`。
   - 每张卡片含“启用/停用”开关（`setPluginEnabled`）与“卸载”按钮（`uninstallPlugin`，带确认框）。
   - 空状态由 `deltax_empty` 字符串提示。
+- **启动初始化**：`ApplicationContext` 在核心账号初始化完成后于后台调用
+  `DeltaX.ensureInitialised()`，无需先打开插件页面；切换账号时 `AccountManager` 会初始化对应账号的插件。
+  插件页面中的 `init()` 仅作为兜底。
 - **设置入口**：`preferences_advanced.xml` 中的 `pref_plugins`，于
   `AdvancedPreferenceFragment` 中启动 `DeltaXActivity`。
 - **Manifest 声明**：`DeltaXActivity` 已在 `AndroidManifest.xml` 注册。
